@@ -18,7 +18,7 @@ run_profile() {
     python3 analyse_msprof.py "$@"
 }
 
-for repetitions in 10 100 1000; do
+for repetitions in 10000; do
     repetitions_datain=$((repetitions * 5)) # We need to make sure that FIXPIPE is fully covered
 
     # Isolated transfers
