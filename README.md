@@ -1,21 +1,26 @@
-# GM-to-L1 / L0C-to-GM microbenchmark
+# MTE2 and Fixpipe bandwidth benchmark
 
-This Ascend 910B (`dav-2201`) benchmark measures three cases:
+This benchmark measures data movement on an Ascend 910B (`dav-2201`) AI Core.
+It supports three modes:
 
-1. `mte2`: contiguous GM -> L1 on MTE2
-2. `fix`: L0C -> GM on Fixpipe
-3. `overlap`: issue one MTE2 and one FIX transfer per launch, then wait for both
-   before starting the next launch
+- `mte2`: copy data from GM to L1.
+- `fix`: copy data from L0C to GM with Fixpipe.
+- `overlap`: start one MTE2 transfer and one Fixpipe transfer in the same loop
+  iteration, then wait for both before continuing.
 
-Each transfer has a 64 KiB payload. Select the GM -> L1 operation with an
-optional argument immediately after the mode:
+The executable launches one kernel. Repetitions happen inside that kernel; they
+are not separate kernel launches.
 
-- `contiguous` (default): standard contiguous `DataCopy`
-- `strided`: 2,048 32-byte bursts with a 32-byte source gap
-- `nd2nz`: a 128 x 128 float ND-to-NZ transfer, emitted as
-  `MOV_OUT_TO_L1_MULTI_ND2NZ` on Ascend 910B
+## MTE2 transfer types
 
-The command forms are:
+Every transfer moves a 64 KiB payload:
+
+- `contiguous` (default): one contiguous GM-to-L1 copy.
+- `strided`: 2,048 blocks of 32 bytes, with a 32-byte gap between source
+  blocks. It moves 64 KiB but spans 131,040 bytes of GM.
+- `nd2nz`: one 128 x 128 float ND-to-NZ transfer.
+
+## Usage
 
 ```text
 mte2 [contiguous|strided|nd2nz] [data-in-repetitions]
@@ -23,44 +28,72 @@ fix [data-out-repetitions]
 overlap [contiguous|strided|nd2nz] [data-in-repetitions] [data-out-repetitions]
 ```
 
-If `overlap` receives one repetition count, it uses that count for both
-directions. With two counts, the first `min(data-in, data-out)` launches overlap;
-any remaining launches run only in the direction with the larger count.
+If no repetition count is given, the default is 1,000.
 
-This is a transfer-only benchmark. The GM source and L0C source are allocated but
-deliberately left uninitialized, so both engines transfer unspecified payload
-data. Do not use the output for correctness checks. Avoiding source
-initialization also keeps setup transfers and MMAD instructions out of the
-profile.
+In `overlap` mode, one count is used for both directions. With two counts, the
+first `min(data-in, data-out)` loop iterations contain both transfers. The
+remaining iterations contain only the direction with more repetitions.
 
-The executable is intentionally silent and does not measure host-side elapsed
-time. The overlap mode runs on one AI Core. Each launch allows its MTE2 and FIX
-transfers to overlap, then drains both pipelines before the next launch.
-
-## Build and run on hardware
-
-Run these commands from this directory. Keep hardware and simulator builds in
-separate directories because `CMAKE_ASC_RUN_MODE` is cached by CMake.
+Examples:
 
 ```bash
-source /usr/local/Ascend/ascend-toolkit/latest/set_env.sh
-cmake -S . -B build-npu -DCMAKE_ASC_RUN_MODE=npu -DCMAKE_ASC_ARCHITECTURES=dav-2201
-cmake --build build-npu -j
-
 ./build-npu/mte2_fixpipe_contention mte2 1000
 ./build-npu/mte2_fixpipe_contention mte2 strided 1000
 ./build-npu/mte2_fixpipe_contention mte2 nd2nz 1000
 ./build-npu/mte2_fixpipe_contention fix 1000
-./build-npu/mte2_fixpipe_contention overlap 1000
-./build-npu/mte2_fixpipe_contention overlap strided 1000 500
-./build-npu/mte2_fixpipe_contention overlap nd2nz 1000 500
+./build-npu/mte2_fixpipe_contention overlap 5000 1000
+./build-npu/mte2_fixpipe_contention overlap strided 5000 1000
+./build-npu/mte2_fixpipe_contention overlap nd2nz 5000 1000
 ```
+
+## Memory use
+
+Each repetition reads from or writes to a different GM region. Memory use
+therefore grows with the repetition count. The local L1 and L0C buffers are
+reused.
+
+For 50,000 data-in repetitions and 10,000 data-out repetitions:
+
+- Contiguous or ND2NZ needs about 3.28 GB of input and 0.66 GB of output.
+- Strided needs about 6.55 GB of input and 0.66 GB of output.
+
+An allocation can fail if the device does not have enough free memory. Using a
+smaller repetition count reduces memory use.
+
+## Build on hardware
+
+```bash
+source /usr/local/Ascend/ascend-toolkit/latest/set_env.sh
+cmake -S . -B build-npu \
+    -DCMAKE_ASC_RUN_MODE=npu \
+    -DCMAKE_ASC_ARCHITECTURES=dav-2201
+cmake --build build-npu -j
+```
+
+## Run the profiling sweep
+
+```bash
+./run_tests.sh
+```
+
+The script currently:
+
+- selects device 7;
+- runs 10,000 repetitions for the isolated cases;
+- runs 50,000 MTE2 and 10,000 Fixpipe repetitions for the overlap cases;
+- profiles contiguous, strided, and ND2NZ MTE2 transfers;
+- appends the measurements to `results.csv`;
+- removes each profiler output directory after extracting its measurements.
+
+The reported bandwidth is based on the 64 KiB payload and uses decimal GB/s.
+Compare bandwidth or time per repetition when two runs use different repetition
+counts. In the overlap sweep, Fixpipe is covered by MTE2 activity, but most MTE2
+transfers run after Fixpipe has finished.
 
 ## Build and run with the simulator
 
-The simulator build links `runtime_camodel` and `npu_drv`. `ASCEND_SOC_VERSION`
-must match both the simulator library directory and the value passed to
-`msprof`; it defaults to `Ascend910B1`.
+Keep simulator and hardware builds in separate directories because CMake caches
+the run mode.
 
 ```bash
 source /usr/local/Ascend/ascend-toolkit/latest/set_env.sh
@@ -78,20 +111,13 @@ msprof op simulator --soc-version=Ascend910B1 \
     ./build-sim/mte2_fixpipe_contention fix 10
 msprof op simulator --soc-version=Ascend910B1 \
     ./build-sim/mte2_fixpipe_contention overlap 10
-msprof op simulator --soc-version=Ascend910B1 \
-    ./build-sim/mte2_fixpipe_contention overlap strided 10 5
-msprof op simulator --soc-version=Ascend910B1 \
-    ./build-sim/mte2_fixpipe_contention overlap nd2nz 10 5
 ```
 
-Start with a small repetition count in CAmodel because simulation is much
-slower than hardware. Increase it only after a smoke test succeeds. The root
-user warning from `msprof` is unrelated to benchmark initialization, but using
-a regular user is recommended.
+CAmodel is much slower than hardware, so start with a small repetition count.
+Use real hardware for bandwidth and contention conclusions.
 
-Compare the MTE2 and FIX pipeline durations in `overlap` with their standalone
-baselines.
+## Data correctness
 
-Each repetition uses a new GM source and Fixpipe destination region. Use real
-hardware for contention conclusions; CAmodel is mainly useful for checking the
-instruction and pipeline schedule.
+The GM and L0C sources are deliberately left uninitialized. This keeps setup
+transfers and MMAD instructions out of the profile. The benchmark measures data
+movement only; do not use its output for correctness checks.
