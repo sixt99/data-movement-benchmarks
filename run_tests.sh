@@ -1,3 +1,4 @@
+set -euo pipefail
 export ASCEND_RT_VISIBLE_DEVICES=7
 
 # Build
@@ -6,6 +7,8 @@ cmake -S . -B build-npu \
     -DCMAKE_ASC_RUN_MODE=npu \
     -DCMAKE_ASC_ARCHITECTURES=dav-2201
 cmake --build build-npu -j
+
+
 
 for repetitions in 10 100 1000; do 
     repetitions_datain=$((repetitions * 5)) # We need to make sure that FIXPIPE is fully covered
