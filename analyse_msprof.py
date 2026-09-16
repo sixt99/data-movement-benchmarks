@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 MTE2_KINDS = {"contiguous", "strided", "nd2nz"}
-RESULT_COLUMNS = [
+BASE_RESULT_COLUMNS = [
     "Profile time",
     "Profile ID",
     "Repetitions",
@@ -24,6 +24,12 @@ RESULT_COLUMNS = [
     "FIX duration (us)",
     "Kernel duration (us)",
 ]
+DERIVED_RESULT_COLUMNS = [
+    "MTE2 duration per transfer (us)",
+    "FIX duration per transfer (us)",
+    "Kernel duration per loop (us)",
+]
+RESULT_COLUMNS = BASE_RESULT_COLUMNS + DERIVED_RESULT_COLUMNS
 PROFILER_COLUMNS = {
     "MTE2 duration (us)": "aic_mte2_time(us)",
     "FIX duration (us)": "aic_fixpipe_time(us)",
@@ -126,9 +132,68 @@ def read_profiler_metrics(profile: Path) -> dict[str, str]:
     }
 
 
+def divide_metric(value: str, count: int) -> str:
+    if count == 0 or not value.strip():
+        return ""
+    try:
+        return f"{float(value) / count:.6f}"
+    except ValueError as error:
+        raise ValueError(f"invalid profiler metric: {value!r}") from error
+
+
+def add_derived_metrics(row: dict[str, object]) -> dict[str, object]:
+    try:
+        data_in_reps = int(row["Data-in reps"])
+        data_out_reps = int(row["Data-out reps"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError("invalid repetition counts in results row") from error
+
+    row.update(
+        {
+            "MTE2 duration per transfer (us)": divide_metric(
+                str(row["MTE2 duration (us)"]), data_in_reps
+            ),
+            "FIX duration per transfer (us)": divide_metric(
+                str(row["FIX duration (us)"]), data_out_reps
+            ),
+            "Kernel duration per loop (us)": divide_metric(
+                str(row["Kernel duration (us)"]), max(data_in_reps, data_out_reps)
+            ),
+        }
+    )
+    return row
+
+
+def ensure_results_schema(results_file: Path) -> None:
+    """Upgrade a results file created by the first version of this script."""
+    if not results_file.exists() or results_file.stat().st_size == 0:
+        return
+    with results_file.open(newline="", encoding="utf-8") as source:
+        reader = csv.DictReader(source)
+        fieldnames = reader.fieldnames
+        rows = list(reader)
+    if fieldnames == RESULT_COLUMNS:
+        return
+    if fieldnames != BASE_RESULT_COLUMNS:
+        raise ValueError(
+            f"{results_file} has an unexpected header; refusing to mix schemas"
+        )
+
+    temporary_file = results_file.with_name(f".{results_file.name}.tmp")
+    try:
+        with temporary_file.open("w", newline="", encoding="utf-8") as destination:
+            writer = csv.DictWriter(destination, fieldnames=RESULT_COLUMNS)
+            writer.writeheader()
+            writer.writerows(add_derived_metrics(row) for row in rows)
+        temporary_file.replace(results_file)
+    finally:
+        temporary_file.unlink(missing_ok=True)
+
+
 def already_recorded(results_file: Path, profile_time: str, profile_id: str) -> bool:
     if not results_file.exists():
         return False
+    ensure_results_schema(results_file)
     with results_file.open(newline="", encoding="utf-8") as source:
         reader = csv.DictReader(source)
         if reader.fieldnames != RESULT_COLUMNS:
@@ -150,7 +215,7 @@ def append_result(
 ) -> None:
     results_file.parent.mkdir(parents=True, exist_ok=True)
     needs_header = not results_file.exists() or results_file.stat().st_size == 0
-    row = {
+    row = add_derived_metrics({
         "Profile time": profile_time,
         "Profile ID": profile_id,
         "Repetitions": configuration.repetitions,
@@ -159,7 +224,7 @@ def append_result(
         "Data-in reps": configuration.data_in_reps,
         "Data-out reps": configuration.data_out_reps,
         **metrics,
-    }
+    })
     with results_file.open("a", newline="", encoding="utf-8") as destination:
         writer = csv.DictWriter(destination, fieldnames=RESULT_COLUMNS)
         if needs_header:
@@ -180,7 +245,7 @@ def build_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Append the newest msprof op summary to a cumulative CSV."
     )
-    parser.add_argument("mode", choices=("fix", "mte2", "overlap"))
+    parser.add_argument("mode", nargs="?", choices=("fix", "mte2", "overlap"))
     parser.add_argument("benchmark_args", nargs="*", help="arguments following the mode")
     parser.add_argument("--profiles-dir", type=Path, default=Path.cwd())
     parser.add_argument("--output", type=Path, default=Path("results.csv"))
@@ -189,6 +254,11 @@ def build_argument_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="keep the processed PROF_* directory (useful while debugging)",
     )
+    parser.add_argument(
+        "--upgrade-only",
+        action="store_true",
+        help="add normalized columns to an existing results CSV, then exit",
+    )
     return parser
 
 
@@ -196,6 +266,14 @@ def main() -> int:
     parser = build_argument_parser()
     args = parser.parse_args()
     try:
+        if args.upgrade_only:
+            if args.mode or args.benchmark_args:
+                raise ValueError("--upgrade-only does not accept benchmark arguments")
+            ensure_results_schema(args.output)
+            print(f"Normalized columns are present in {args.output}.")
+            return 0
+        if args.mode is None:
+            raise ValueError("a benchmark mode is required unless --upgrade-only is used")
         configuration = parse_configuration(args.mode, list(args.benchmark_args))
         profile = newest_profile(args.profiles_dir)
         profile_time, profile_id = profile_identity(profile)
