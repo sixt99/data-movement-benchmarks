@@ -1,42 +1,23 @@
 export ASCEND_RT_VISIBLE_DEVICES=7
 
-# NPU
+# Build
 source /usr/local/Ascend/ascend-toolkit/latest/set_env.sh
 cmake -S . -B build-npu \
     -DCMAKE_ASC_RUN_MODE=npu \
     -DCMAKE_ASC_ARCHITECTURES=dav-2201
 cmake --build build-npu -j
 
+for repetitions in 10 100 1000; do 
+    repetitions_datain=$((repetitions * 5)) # We need to make sure that FIXPIPE is fully covered
 
-./build-npu/mte2_fixpipe_contention mte2 10; echo "done"
-./build-npu/mte2_fixpipe_contention fix 10; echo "done"
-./build-npu/mte2_fixpipe_contention overlap 10 10; echo "done"
-./build-npu/mte2_fixpipe_contention mte2 strided 10; echo "done"
-./build-npu/mte2_fixpipe_contention overlap strided 10 10; echo "done"
-./build-npu/mte2_fixpipe_contention mte2 nd2nz 10; echo "done"
-./build-npu/mte2_fixpipe_contention overlap nd2nz 10 10; echo "done"
-
-msprof ./build-npu/mte2_fixpipe_contention mte2 10; echo "done"
-msprof ./build-npu/mte2_fixpipe_contention fix 10; echo "done"
-msprof ./build-npu/mte2_fixpipe_contention overlap 10 10; echo "done"
-msprof ./build-npu/mte2_fixpipe_contention mte2 strided 10; echo "done"
-msprof ./build-npu/mte2_fixpipe_contention overlap strided 10 10; echo "done"
-msprof ./build-npu/mte2_fixpipe_contention mte2 nd2nz 10; echo "done"
-
-
-# SIMULATOR
-# source /usr/local/Ascend/ascend-toolkit/latest/set_env.sh
-# cmake -S . -B build-sim \
-#     -DCMAKE_ASC_RUN_MODE=sim \
-#     -DCMAKE_ASC_ARCHITECTURES=dav-2201 \
-#     -DASCEND_SOC_VERSION=Ascend910B1
-# cmake --build build-sim -j
-
-# export LD_LIBRARY_PATH="${ASCEND_HOME_PATH}/simulator/Ascend910B1/lib:${LD_LIBRARY_PATH}"
-
-# msprof op simulator --soc-version=Ascend910B1 ./build-sim/mte2_fixpipe_contention mte2 10; echo "done"
-# msprof op simulator --soc-version=Ascend910B1 ./build-sim/mte2_fixpipe_contention fix 10; echo "done"
-# msprof op simulator --soc-version=Ascend910B1 ./build-sim/mte2_fixpipe_contention overlap 10 10; echo "done"
-# msprof op simulator --soc-version=Ascend910B1 ./build-sim/mte2_fixpipe_contention mte2 strided 10; echo "done"
-# msprof op simulator --soc-version=Ascend910B1 ./build-sim/mte2_fixpipe_contention overlap strided 40 10; echo "done"
-# msprof op simulator --soc-version=Ascend910B1 ./build-sim/mte2_fixpipe_contention mte2 nd2nz 10; echo "done"
+    # Isolated transfers
+    msprof ./build-npu/mte2_fixpipe_contention fix $repetitions
+    msprof ./build-npu/mte2_fixpipe_contention mte2 $repetitions
+    msprof ./build-npu/mte2_fixpipe_contention mte2 strided $repetitions
+    msprof ./build-npu/mte2_fixpipe_contention mte2 nd2nz $repetitions
+    
+    # Overlapped transfers
+    msprof ./build-npu/mte2_fixpipe_contention overlap $repetitions_datain $repetitions
+    msprof ./build-npu/mte2_fixpipe_contention overlap strided $repetitions_datain $repetitions
+    msprof ./build-npu/mte2_fixpipe_contention overlap nd2nz $repetitions_datain $repetitions
+done
