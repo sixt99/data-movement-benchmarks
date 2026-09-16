@@ -12,6 +12,7 @@ from pathlib import Path
 
 
 MTE2_KINDS = {"contiguous", "strided", "nd2nz"}
+PAYLOAD_BYTES = 64 * 1024
 BASE_RESULT_COLUMNS = [
     "Profile time",
     "Profile ID",
@@ -24,12 +25,18 @@ BASE_RESULT_COLUMNS = [
     "FIX duration (us)",
     "Kernel duration (us)",
 ]
-DERIVED_RESULT_COLUMNS = [
+OLD_DERIVED_RESULT_COLUMNS = [
     "MTE2 duration per transfer (us)",
     "FIX duration per transfer (us)",
     "Kernel duration per loop (us)",
 ]
+DERIVED_RESULT_COLUMNS = [
+    "MTE2 bandwidth (GB/s)",
+    "FIX bandwidth (GB/s)",
+    "Kernel duration per loop (us)",
+]
 RESULT_COLUMNS = BASE_RESULT_COLUMNS + DERIVED_RESULT_COLUMNS
+OLD_RESULT_COLUMNS = BASE_RESULT_COLUMNS + OLD_DERIVED_RESULT_COLUMNS
 PROFILER_COLUMNS = {
     "MTE2 duration (us)": "aic_mte2_time(us)",
     "FIX duration (us)": "aic_fixpipe_time(us)",
@@ -141,6 +148,19 @@ def divide_metric(value: str, count: int) -> str:
         raise ValueError(f"invalid profiler metric: {value!r}") from error
 
 
+def bandwidth_metric(duration: str, count: int) -> str:
+    if count == 0 or not duration.strip():
+        return ""
+    try:
+        duration_value = float(duration)
+    except ValueError as error:
+        raise ValueError(f"invalid profiler metric: {duration!r}") from error
+    if duration_value <= 0:
+        raise ValueError(f"duration must be positive: {duration!r}")
+    # bytes / microsecond / 1000 is decimal GB/s.
+    return f"{PAYLOAD_BYTES * count / duration_value / 1000:.6f}"
+
+
 def add_derived_metrics(row: dict[str, object]) -> dict[str, object]:
     try:
         data_in_reps = int(row["Data-in reps"])
@@ -150,10 +170,10 @@ def add_derived_metrics(row: dict[str, object]) -> dict[str, object]:
 
     row.update(
         {
-            "MTE2 duration per transfer (us)": divide_metric(
+            "MTE2 bandwidth (GB/s)": bandwidth_metric(
                 str(row["MTE2 duration (us)"]), data_in_reps
             ),
-            "FIX duration per transfer (us)": divide_metric(
+            "FIX bandwidth (GB/s)": bandwidth_metric(
                 str(row["FIX duration (us)"]), data_out_reps
             ),
             "Kernel duration per loop (us)": divide_metric(
@@ -174,7 +194,7 @@ def ensure_results_schema(results_file: Path) -> None:
         rows = list(reader)
     if fieldnames == RESULT_COLUMNS:
         return
-    if fieldnames != BASE_RESULT_COLUMNS:
+    if fieldnames not in (BASE_RESULT_COLUMNS, OLD_RESULT_COLUMNS):
         raise ValueError(
             f"{results_file} has an unexpected header; refusing to mix schemas"
         )
@@ -184,7 +204,10 @@ def ensure_results_schema(results_file: Path) -> None:
         with temporary_file.open("w", newline="", encoding="utf-8") as destination:
             writer = csv.DictWriter(destination, fieldnames=RESULT_COLUMNS)
             writer.writeheader()
-            writer.writerows(add_derived_metrics(row) for row in rows)
+            for row in rows:
+                for old_column in OLD_DERIVED_RESULT_COLUMNS:
+                    row.pop(old_column, None)
+                writer.writerow(add_derived_metrics(row))
         temporary_file.replace(results_file)
     finally:
         temporary_file.unlink(missing_ok=True)
