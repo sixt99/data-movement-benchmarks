@@ -1,5 +1,10 @@
+#!/usr/bin/env bash
+
 set -euo pipefail
 export ASCEND_RT_VISIBLE_DEVICES=7
+
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+cd "$script_dir"
 
 # Build
 source /usr/local/Ascend/ascend-toolkit/latest/set_env.sh
@@ -13,7 +18,7 @@ run_profile() {
     python3 analyse_msprof.py "$@"
 }
 
-for repetitions in 10 100 1000; do 
+for repetitions in 10 100 1000; do
     repetitions_datain=$((repetitions * 5)) # We need to make sure that FIXPIPE is fully covered
 
     # Isolated transfers
@@ -21,7 +26,7 @@ for repetitions in 10 100 1000; do
     run_profile mte2 "$repetitions"
     run_profile mte2 strided "$repetitions"
     run_profile mte2 nd2nz "$repetitions"
-    
+
     # Overlapped transfers
     run_profile overlap "$repetitions_datain" "$repetitions"
     run_profile overlap strided "$repetitions_datain" "$repetitions"

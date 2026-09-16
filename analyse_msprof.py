@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import math
 import shutil
 import sys
 from dataclasses import dataclass
@@ -88,16 +89,32 @@ def parse_configuration(mode: str, arguments: list[str]) -> Configuration:
 
 
 def newest_profile(profiles_dir: Path) -> Path:
-    profiles = [path for path in profiles_dir.glob("PROF_*") if path.is_dir()]
+    profiles = []
+    for path in profiles_dir.glob("PROF_*"):
+        if not path.is_dir():
+            continue
+        try:
+            profile_identity(path)
+        except ValueError:
+            continue
+        profiles.append(path)
     if not profiles:
-        raise FileNotFoundError(f"no PROF_* directory found in {profiles_dir}")
-    return max(profiles, key=lambda path: path.stat().st_mtime_ns)
+        raise FileNotFoundError(f"no valid PROF_* directory found in {profiles_dir}")
+    # The third name component is msprof's creation timestamp. It is more
+    # reliable than directory mtime, which can change when a profile is touched.
+    return max(profiles, key=lambda path: int(profile_identity(path)[0]))
 
 
 def profile_identity(profile: Path) -> tuple[str, str]:
     # PROF_000001_20260916142755379_IODKDAEMOCLMLEPA
     parts = profile.name.split("_", 3)
-    if len(parts) != 4 or parts[0] != "PROF" or not parts[2] or not parts[3]:
+    if (
+        len(parts) != 4
+        or parts[0] != "PROF"
+        or not parts[1].isdigit()
+        or not parts[2].isdigit()
+        or not parts[3]
+    ):
         raise ValueError(f"unexpected profile directory name: {profile.name}")
     return parts[2], parts[3]
 
@@ -133,10 +150,21 @@ def read_profiler_metrics(profile: Path) -> dict[str, str]:
         return is_benchmark, duration
 
     row = max(rows, key=row_rank)
-    return {
-        result_column: row[profiler_column].strip()
-        for result_column, profiler_column in PROFILER_COLUMNS.items()
-    }
+    metrics = {}
+    for result_column, profiler_column in PROFILER_COLUMNS.items():
+        value = (row.get(profiler_column) or "").strip()
+        try:
+            numeric_value = float(value)
+        except ValueError as error:
+            raise ValueError(
+                f"invalid {profiler_column} value in {summary}: {value!r}"
+            ) from error
+        if not math.isfinite(numeric_value) or numeric_value < 0:
+            raise ValueError(
+                f"invalid {profiler_column} value in {summary}: {value!r}"
+            )
+        metrics[result_column] = value
+    return metrics
 
 
 def divide_metric(value: str, count: int) -> str:
@@ -155,7 +183,7 @@ def bandwidth_metric(duration: str, count: int) -> str:
         duration_value = float(duration)
     except ValueError as error:
         raise ValueError(f"invalid profiler metric: {duration!r}") from error
-    if duration_value <= 0:
+    if not math.isfinite(duration_value) or duration_value <= 0:
         raise ValueError(f"duration must be positive: {duration!r}")
     # bytes / microsecond / 1000 is decimal GB/s.
     return f"{PAYLOAD_BYTES * count / duration_value / 1000:.6f}"
@@ -214,7 +242,7 @@ def ensure_results_schema(results_file: Path) -> None:
 
 
 def already_recorded(results_file: Path, profile_time: str, profile_id: str) -> bool:
-    if not results_file.exists():
+    if not results_file.exists() or results_file.stat().st_size == 0:
         return False
     ensure_results_schema(results_file)
     with results_file.open(newline="", encoding="utf-8") as source:
@@ -238,16 +266,18 @@ def append_result(
 ) -> None:
     results_file.parent.mkdir(parents=True, exist_ok=True)
     needs_header = not results_file.exists() or results_file.stat().st_size == 0
-    row = add_derived_metrics({
-        "Profile time": profile_time,
-        "Profile ID": profile_id,
-        "Repetitions": configuration.repetitions,
-        "Scenario": configuration.scenario,
-        "MTE2 type": configuration.mte2_type,
-        "Data-in reps": configuration.data_in_reps,
-        "Data-out reps": configuration.data_out_reps,
-        **metrics,
-    })
+    row = add_derived_metrics(
+        {
+            "Profile time": profile_time,
+            "Profile ID": profile_id,
+            "Repetitions": configuration.repetitions,
+            "Scenario": configuration.scenario,
+            "MTE2 type": configuration.mte2_type,
+            "Data-in reps": configuration.data_in_reps,
+            "Data-out reps": configuration.data_out_reps,
+            **metrics,
+        }
+    )
     with results_file.open("a", newline="", encoding="utf-8") as destination:
         writer = csv.DictWriter(destination, fieldnames=RESULT_COLUMNS)
         if needs_header:
@@ -292,8 +322,10 @@ def main() -> int:
         if args.upgrade_only:
             if args.mode or args.benchmark_args:
                 raise ValueError("--upgrade-only does not accept benchmark arguments")
+            if not args.output.is_file():
+                raise FileNotFoundError(f"results CSV not found: {args.output}")
             ensure_results_schema(args.output)
-            print(f"Normalized columns are present in {args.output}.")
+            print(f"Bandwidth columns are present in {args.output}.")
             return 0
         if args.mode is None:
             raise ValueError("a benchmark mode is required unless --upgrade-only is used")
