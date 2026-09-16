@@ -8,19 +8,22 @@ cmake -S . -B build-npu \
     -DCMAKE_ASC_ARCHITECTURES=dav-2201
 cmake --build build-npu -j
 
-
+run_profile() {
+    msprof ./build-npu/mte2_fixpipe_contention "$@"
+    python3 analyse_msprof.py "$@"
+}
 
 for repetitions in 10 100 1000; do 
     repetitions_datain=$((repetitions * 5)) # We need to make sure that FIXPIPE is fully covered
 
     # Isolated transfers
-    msprof ./build-npu/mte2_fixpipe_contention fix $repetitions
-    msprof ./build-npu/mte2_fixpipe_contention mte2 $repetitions
-    msprof ./build-npu/mte2_fixpipe_contention mte2 strided $repetitions
-    msprof ./build-npu/mte2_fixpipe_contention mte2 nd2nz $repetitions
+    run_profile fix "$repetitions"
+    run_profile mte2 "$repetitions"
+    run_profile mte2 strided "$repetitions"
+    run_profile mte2 nd2nz "$repetitions"
     
     # Overlapped transfers
-    msprof ./build-npu/mte2_fixpipe_contention overlap $repetitions_datain $repetitions
-    msprof ./build-npu/mte2_fixpipe_contention overlap strided $repetitions_datain $repetitions
-    msprof ./build-npu/mte2_fixpipe_contention overlap nd2nz $repetitions_datain $repetitions
+    run_profile overlap "$repetitions_datain" "$repetitions"
+    run_profile overlap strided "$repetitions_datain" "$repetitions"
+    run_profile overlap nd2nz "$repetitions_datain" "$repetitions"
 done

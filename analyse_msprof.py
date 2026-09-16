@@ -1,28 +1,219 @@
-get the last PROF* file that has been generated
-    get the date and id of the PROF (split with _ and get the third and fourth element)
-        if this profile experiment is NEW in our csv file, then
-            Write the configruation into a .csv file
-            From its op summary .csv (for instance /root/data-movement-benchmarks/PROF_000001_20260916142755379_IODKDAEMOCLMLEPA/mindstudio_profiler_output/op_summary_20260916142758.csv) please get MTE2 bandwitdh and FIXPIPE bandwidsth
-            
+#!/usr/bin/env python3
+"""Append the newest msprof result to results.csv and remove its PROF directory."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import shutil
+import sys
+from dataclasses import dataclass
+from pathlib import Path
 
 
+MTE2_KINDS = {"contiguous", "strided", "nd2nz"}
+RESULT_COLUMNS = [
+    "Profile time",
+    "Profile ID",
+    "Repetitions",
+    "Scenario",
+    "MTE2 type",
+    "Data-in reps",
+    "Data-out reps",
+    "MTE2 duration (us)",
+    "FIX duration (us)",
+    "Kernel duration (us)",
+]
+PROFILER_COLUMNS = {
+    "MTE2 duration (us)": "aic_mte2_time(us)",
+    "FIX duration (us)": "aic_fixpipe_time(us)",
+    "Kernel duration (us)": "Task Duration(us)",
+}
 
 
-        
+@dataclass(frozen=True)
+class Configuration:
+    repetitions: int
+    scenario: str
+    mte2_type: str
+    data_in_reps: int
+    data_out_reps: int
 
-        remove the profiling experiment
+
+def positive_integer(value: str) -> int:
+    try:
+        result = int(value)
+    except ValueError as error:
+        raise ValueError(f"invalid repetition count: {value!r}") from error
+    if result <= 0:
+        raise ValueError("repetition counts must be positive")
+    return result
 
 
-At the end, you should get a .csv like this. Also add the time and id to the csv. The csv should progressively grow a mesura que we process PROF files
+def parse_configuration(mode: str, arguments: list[str]) -> Configuration:
+    """Interpret the benchmark arguments using the launcher's command format."""
+    mte2_type = "contiguous"
+    if arguments and arguments[0] in MTE2_KINDS:
+        if mode == "fix":
+            raise ValueError("fix does not accept an MTE2 type")
+        mte2_type = arguments.pop(0)
 
-               Repetitions    Scenario         MTE2 type     Data-in reps    Data-out reps    MTE2 duration    FIX duration    Kernel duration
-  ━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━  ━━━━━━━━━━━━  ━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━
-            10    isolated FIX     —                        0               10                —
-  ─────────────  ───────────────  ────────────  ──────────────  ───────────────  ───────────────  ──────────────  ─────────────────
-            10    isolated MTE2    contiguous              10                0                                —
-  ─────────────  ───────────────  ────────────  ──────────────  ───────────────  ───────────────  ──────────────  ─────────────────
-            10    isolated MTE2    strided                 10                0                                —
-  ─────────────  ───────────────  ────────────  ──────────────  ───────────────  ───────────────  ──────────────  ─────────────────
-            10    isolated MTE2    ND2NZ                   10                0                                —
-  ─────────────  ───────────────  ────────────  ──────────────  ───────────────  ───────────────  ──────────────  ─────────────────
-            10    overlap          contiguous              50               10
+    counts = [positive_integer(value) for value in arguments]
+    if mode in {"fix", "mte2"} and len(counts) > 1:
+        raise ValueError(f"{mode} accepts at most one repetition count")
+    if mode == "overlap" and len(counts) > 2:
+        raise ValueError("overlap accepts at most two repetition counts")
+
+    first = counts[0] if counts else 1000
+    second = counts[1] if len(counts) == 2 else first
+    if mode == "fix":
+        return Configuration(first, "isolated FIX", "", 0, first)
+    if mode == "mte2":
+        return Configuration(first, "isolated MTE2", mte2_type, first, 0)
+    # The benchmark sweep treats the FIX count as its base repetition count.
+    return Configuration(second, "overlap", mte2_type, first, second)
+
+
+def newest_profile(profiles_dir: Path) -> Path:
+    profiles = [path for path in profiles_dir.glob("PROF_*") if path.is_dir()]
+    if not profiles:
+        raise FileNotFoundError(f"no PROF_* directory found in {profiles_dir}")
+    return max(profiles, key=lambda path: path.stat().st_mtime_ns)
+
+
+def profile_identity(profile: Path) -> tuple[str, str]:
+    # PROF_000001_20260916142755379_IODKDAEMOCLMLEPA
+    parts = profile.name.split("_", 3)
+    if len(parts) != 4 or parts[0] != "PROF" or not parts[2] or not parts[3]:
+        raise ValueError(f"unexpected profile directory name: {profile.name}")
+    return parts[2], parts[3]
+
+
+def read_profiler_metrics(profile: Path) -> dict[str, str]:
+    summaries = list(profile.glob("mindstudio_profiler_output/op_summary_*.csv"))
+    if not summaries:
+        summaries = list(profile.rglob("op_summary_*.csv"))
+    if not summaries:
+        raise FileNotFoundError(f"no op_summary_*.csv found below {profile}")
+    summary = max(summaries, key=lambda path: path.stat().st_mtime_ns)
+
+    with summary.open(newline="", encoding="utf-8-sig") as source:
+        reader = csv.DictReader(source)
+        missing = set(PROFILER_COLUMNS.values()) - set(reader.fieldnames or [])
+        if missing:
+            raise ValueError(
+                f"{summary} is missing required columns: {', '.join(sorted(missing))}"
+            )
+        rows = list(reader)
+    if not rows:
+        raise ValueError(f"{summary} contains no operator rows")
+
+    # A launcher can emit more than one row. Prefer this benchmark's kernel,
+    # then the longest task rather than silently taking an arbitrary row.
+    def row_rank(row: dict[str, str]) -> tuple[int, float]:
+        name = f"{row.get('Op Name', '')} {row.get('OP Type', '')}".lower()
+        is_benchmark = int("benchmark" in name or "mte2_fixpipe_contention" in name)
+        try:
+            duration = float(row["Task Duration(us)"])
+        except (TypeError, ValueError):
+            duration = -1.0
+        return is_benchmark, duration
+
+    row = max(rows, key=row_rank)
+    return {
+        result_column: row[profiler_column].strip()
+        for result_column, profiler_column in PROFILER_COLUMNS.items()
+    }
+
+
+def already_recorded(results_file: Path, profile_time: str, profile_id: str) -> bool:
+    if not results_file.exists():
+        return False
+    with results_file.open(newline="", encoding="utf-8") as source:
+        reader = csv.DictReader(source)
+        if reader.fieldnames != RESULT_COLUMNS:
+            raise ValueError(
+                f"{results_file} has an unexpected header; refusing to mix schemas"
+            )
+        return any(
+            row["Profile time"] == profile_time and row["Profile ID"] == profile_id
+            for row in reader
+        )
+
+
+def append_result(
+    results_file: Path,
+    profile_time: str,
+    profile_id: str,
+    configuration: Configuration,
+    metrics: dict[str, str],
+) -> None:
+    results_file.parent.mkdir(parents=True, exist_ok=True)
+    needs_header = not results_file.exists() or results_file.stat().st_size == 0
+    row = {
+        "Profile time": profile_time,
+        "Profile ID": profile_id,
+        "Repetitions": configuration.repetitions,
+        "Scenario": configuration.scenario,
+        "MTE2 type": configuration.mte2_type,
+        "Data-in reps": configuration.data_in_reps,
+        "Data-out reps": configuration.data_out_reps,
+        **metrics,
+    }
+    with results_file.open("a", newline="", encoding="utf-8") as destination:
+        writer = csv.DictWriter(destination, fieldnames=RESULT_COLUMNS)
+        if needs_header:
+            writer.writeheader()
+        writer.writerow(row)
+        destination.flush()
+
+
+def remove_profile(profile: Path, profiles_dir: Path) -> None:
+    resolved_profile = profile.resolve()
+    resolved_parent = profiles_dir.resolve()
+    if resolved_profile.parent != resolved_parent or not profile.name.startswith("PROF_"):
+        raise ValueError(f"refusing to remove unsafe profile path: {profile}")
+    shutil.rmtree(profile)
+
+
+def build_argument_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Append the newest msprof op summary to a cumulative CSV."
+    )
+    parser.add_argument("mode", choices=("fix", "mte2", "overlap"))
+    parser.add_argument("benchmark_args", nargs="*", help="arguments following the mode")
+    parser.add_argument("--profiles-dir", type=Path, default=Path.cwd())
+    parser.add_argument("--output", type=Path, default=Path("results.csv"))
+    parser.add_argument(
+        "--keep-profile",
+        action="store_true",
+        help="keep the processed PROF_* directory (useful while debugging)",
+    )
+    return parser
+
+
+def main() -> int:
+    parser = build_argument_parser()
+    args = parser.parse_args()
+    try:
+        configuration = parse_configuration(args.mode, list(args.benchmark_args))
+        profile = newest_profile(args.profiles_dir)
+        profile_time, profile_id = profile_identity(profile)
+
+        if already_recorded(args.output, profile_time, profile_id):
+            print(f"Already recorded {profile.name}; skipping duplicate row.")
+        else:
+            metrics = read_profiler_metrics(profile)
+            append_result(args.output, profile_time, profile_id, configuration, metrics)
+            print(f"Appended {profile.name} to {args.output}.")
+
+        if not args.keep_profile:
+            remove_profile(profile, args.profiles_dir)
+            print(f"Removed {profile}.")
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"error: {error}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
