@@ -19,13 +19,17 @@ Every transfer moves a 64 KiB payload:
 - `strided`: 2,048 blocks of 32 bytes, with a 32-byte gap between source
   blocks. It moves 64 KiB but spans 131,040 bytes of GM.
 - `nd2nz`: one 128 x 128 float ND-to-NZ transfer.
+- `fconv-b`: an ND-to-NZ transfer shaped like the common fconv B-input path.
+  It copies eight height rows, 16 channels, and 128 floats per row. Adjacent
+  floats are 4 bytes apart, height rows are 128 elements apart, and channels
+  are 1,024 elements apart in GM.
 
 ## Usage
 
 ```text
-mte2 [contiguous|strided|nd2nz] [data-in-repetitions]
+mte2 [contiguous|strided|nd2nz|fconv-b] [data-in-repetitions]
 fix [data-out-repetitions]
-overlap [contiguous|strided|nd2nz] [data-in-repetitions] [data-out-repetitions]
+overlap [contiguous|strided|nd2nz|fconv-b] [data-in-repetitions] [data-out-repetitions]
 ```
 
 If no repetition count is given, the default is 1,000.
@@ -40,10 +44,12 @@ Examples:
 ./build-npu/mte2_fixpipe_contention mte2 1000
 ./build-npu/mte2_fixpipe_contention mte2 strided 1000
 ./build-npu/mte2_fixpipe_contention mte2 nd2nz 1000
+./build-npu/mte2_fixpipe_contention mte2 fconv-b 1000
 ./build-npu/mte2_fixpipe_contention fix 1000
 ./build-npu/mte2_fixpipe_contention overlap 5000 1000
 ./build-npu/mte2_fixpipe_contention overlap strided 5000 1000
 ./build-npu/mte2_fixpipe_contention overlap nd2nz 5000 1000
+./build-npu/mte2_fixpipe_contention overlap fconv-b 5000 1000
 ```
 
 ## Memory use
@@ -54,7 +60,7 @@ reused.
 
 For 50,000 data-in repetitions and 10,000 data-out repetitions:
 
-- Contiguous or ND2NZ needs about 3.28 GB of input and 0.66 GB of output.
+- Contiguous, ND2NZ, or fconv-b needs about 3.28 GB of input and 0.66 GB of output.
 - Strided needs about 6.55 GB of input and 0.66 GB of output.
 
 An allocation can fail if the device does not have enough free memory. Using a
@@ -81,7 +87,7 @@ The script currently:
 - selects device 7;
 - runs 10,000 repetitions for the isolated cases;
 - runs 50,000 MTE2 and 10,000 Fixpipe repetitions for the overlap cases;
-- profiles contiguous, strided, and ND2NZ MTE2 transfers;
+- profiles contiguous, strided, ND2NZ, and fconv-b MTE2 transfers;
 - appends the measurements to `results.csv`;
 - removes each profiler output directory after extracting its measurements.
 

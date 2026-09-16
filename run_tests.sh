@@ -26,9 +26,11 @@ for repetitions in 10000; do
     run_profile mte2 "$repetitions"
     run_profile mte2 strided "$repetitions"
     run_profile mte2 nd2nz "$repetitions"
+    run_profile mte2 fconv-b "$repetitions"
 
     # Overlapped transfers
     run_profile overlap "$repetitions_datain" "$repetitions"
     run_profile overlap strided "$repetitions_datain" "$repetitions"
     run_profile overlap nd2nz "$repetitions_datain" "$repetitions"
+    run_profile overlap fconv-b "$repetitions_datain" "$repetitions"
 done

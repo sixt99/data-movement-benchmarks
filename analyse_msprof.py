@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 PAYLOAD_BYTES = 64 * 1024
-MTE2_KINDS = {"contiguous", "strided", "nd2nz"}
+MTE2_KINDS = {"contiguous", "strided", "nd2nz", "fconv-b"}
 MISSING_VALUE = "None"
 RESULT_COLUMNS = [
     "Profile time",
