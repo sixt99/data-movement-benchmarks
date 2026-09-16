@@ -9,6 +9,7 @@ from pathlib import Path
 
 PAYLOAD_BYTES = 64 * 1024
 MTE2_KINDS = {"contiguous", "strided", "nd2nz"}
+MISSING_VALUE = "NaN"
 RESULT_COLUMNS = [
     "Profile time",
     "Profile ID",
@@ -44,7 +45,7 @@ def parse_configuration(mode, arguments):
     first = counts[0] if counts else 1000
     second = counts[1] if len(counts) == 2 else first
     if mode == "fix":
-        return first, "isolated FIX", "", 0, first
+        return first, "isolated FIX", MISSING_VALUE, 0, first
     if mode == "mte2":
         return first, "isolated MTE2", mte2_type, first, 0
     return second, "overlap", mte2_type, first, second
@@ -83,7 +84,7 @@ def read_metrics(profile):
 
 def bandwidth(duration, repetitions):
     if repetitions == 0:
-        return ""
+        return MISSING_VALUE
     if duration <= 0:
         raise ValueError("pipeline duration must be positive")
     return f"{PAYLOAD_BYTES * repetitions / duration / 1000:.6f}"
