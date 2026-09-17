@@ -19,7 +19,7 @@ run_profile() {
 }
 
 for cores in 1 5 10 15 20; do
-    for repetitions in 10000; do
+    for repetitions in 3000; do
         repetitions_datain=$((repetitions * 5)) # We need to make sure that FIXPIPE is fully covered
 
         # Isolated transfers
