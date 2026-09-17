@@ -27,12 +27,16 @@ Every transfer moves a 64 KiB payload:
 ## Usage
 
 ```text
-mte2 [contiguous|strided|nd2nz|fconv-b] [data-in-repetitions]
-fix [data-out-repetitions]
-overlap [contiguous|strided|nd2nz|fconv-b] [data-in-repetitions] [data-out-repetitions]
+mte2 [contiguous|strided|nd2nz|fconv-b] [data-in-repetitions] [--cores N]
+fix [data-out-repetitions] [--cores N]
+overlap [contiguous|strided|nd2nz|fconv-b] [data-in-repetitions] [data-out-repetitions] [--cores N]
 ```
 
 If no repetition count is given, the default is 1,000.
+
+`--cores N` launches the same workload on `N` AI Cores. It is a runtime option,
+so changing it does not require rebuilding. The default is one core. Each core
+uses its own GM region, so memory use is multiplied by the core count.
 
 In `overlap` mode, one count is used for both directions. With two counts, the
 first `min(data-in, data-out)` loop iterations contain both transfers. The
@@ -50,6 +54,7 @@ Examples:
 ./build-npu/mte2_fixpipe_contention overlap strided 5000 1000
 ./build-npu/mte2_fixpipe_contention overlap nd2nz 5000 1000
 ./build-npu/mte2_fixpipe_contention overlap fconv-b 5000 1000
+./build-npu/mte2_fixpipe_contention overlap fconv-b 5000 1000 --cores 20
 ```
 
 ## Memory use

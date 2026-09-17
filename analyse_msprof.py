@@ -13,6 +13,7 @@ MISSING_VALUE = "None"
 RESULT_COLUMNS = [
     "Profile time",
     "Profile ID",
+    "Cores",
     "Repetitions",
     "Scenario",
     "MTE2 type",
@@ -82,21 +83,24 @@ def read_metrics(profile):
     )
 
 
-def bandwidth(duration, repetitions):
+def bandwidth(duration, repetitions, cores):
     if repetitions == 0:
         return MISSING_VALUE
     if duration <= 0:
         raise ValueError("pipeline duration must be positive")
-    return f"{PAYLOAD_BYTES * repetitions / duration / 1000:.6f}"
+    return f"{PAYLOAD_BYTES * repetitions * cores / duration / 1000:.6f}"
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=("fix", "mte2", "overlap"))
     parser.add_argument("benchmark_args", nargs="*")
+    parser.add_argument("--cores", type=int, default=1)
     parser.add_argument("--profiles-dir", type=Path, default=Path.cwd())
     parser.add_argument("--output", type=Path, default=Path("results.csv"))
     args = parser.parse_args()
+    if args.cores <= 0:
+        parser.error("--cores must be positive")
 
     try:
         configuration = parse_configuration(args.mode, args.benchmark_args)
@@ -122,6 +126,7 @@ def main():
             row = [
                 profile_time,
                 profile_id,
+                args.cores,
                 repetitions,
                 scenario,
                 mte2_type,
@@ -130,8 +135,8 @@ def main():
                 mte2_duration,
                 fix_duration,
                 kernel_duration,
-                bandwidth(mte2_duration, data_in),
-                bandwidth(fix_duration, data_out),
+                bandwidth(mte2_duration, data_in, args.cores),
+                bandwidth(fix_duration, data_out, args.cores),
             ]
             args.output.parent.mkdir(parents=True, exist_ok=True)
             write_header = not args.output.exists() or args.output.stat().st_size == 0
