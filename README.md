@@ -84,12 +84,15 @@ cmake --build build-npu -j
 ## Run the profiling sweep
 
 ```bash
-./run_tests.sh
+./run_tests.sh --cores 20
 ```
+
+Omit `--cores 20` to run the sweep on one core.
 
 The script currently:
 
 - selects device 7;
+- uses the core count passed with `--cores`;
 - runs 10,000 repetitions for the isolated cases;
 - runs 50,000 MTE2 and 10,000 Fixpipe repetitions for the overlap cases;
 - profiles contiguous, strided, ND2NZ, and fconv-b MTE2 transfers;

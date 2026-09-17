@@ -25,6 +25,7 @@ RESULT_COLUMNS = [
     "MTE2 bandwidth (GB/s)",
     "FIX bandwidth (GB/s)",
 ]
+LEGACY_RESULT_COLUMNS = [column for column in RESULT_COLUMNS if column != "Cores"]
 
 
 def parse_configuration(mode, arguments):
@@ -112,12 +113,21 @@ def main():
         if args.output.exists() and args.output.stat().st_size:
             with args.output.open(newline="", encoding="utf-8") as source:
                 reader = csv.DictReader(source)
-                if reader.fieldnames != RESULT_COLUMNS:
+                existing_rows = list(reader)
+                if reader.fieldnames == LEGACY_RESULT_COLUMNS:
+                    for row in existing_rows:
+                        row["Cores"] = "1"
+                    with args.output.open("w", newline="", encoding="utf-8") as destination:
+                        writer = csv.DictWriter(destination, fieldnames=RESULT_COLUMNS)
+                        writer.writeheader()
+                        writer.writerows(existing_rows)
+                    print(f"Updated {args.output} with the Cores column.")
+                elif reader.fieldnames != RESULT_COLUMNS:
                     raise ValueError(
-                        f"{args.output} has an old or unexpected header; remove it first"
+                        f"{args.output} has an unexpected header"
                     )
                 existing_ids = {
-                    (row["Profile time"], row["Profile ID"]) for row in reader
+                    (row["Profile time"], row["Profile ID"]) for row in existing_rows
                 }
 
         identity = (profile_time, profile_id)
