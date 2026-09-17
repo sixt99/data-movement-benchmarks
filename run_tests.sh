@@ -18,7 +18,7 @@ run_profile() {
     python3 analyse_msprof.py "$@" --cores "$cores"
 }
 
-for cores in 20; do
+for cores in $(seq 1 20); do
     for repetitions in 3000; do
         repetitions_datain=$((repetitions * 5)) # We need to make sure that FIXPIPE is fully covered
 
