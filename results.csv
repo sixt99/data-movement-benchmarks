@@ -1,4 +1,4 @@
-Profile time,Profile ID,cores,Repetitions,Scenario,MTE2 type,Data-in reps,Data-out reps,MTE2 duration (us),FIX duration (us),Kernel duration (us),MTE2 bandwidth (GB/s),FIX bandwidth (GB/s)
+Profile time,Profile ID,Cores,Repetitions,Scenario,MTE2 type,Data-in reps,Data-out reps,MTE2 duration (us),FIX duration (us),Kernel duration (us),MTE2 bandwidth (GB/s),FIX bandwidth (GB/s)
 20260916164447513,DCPPAGOGFBCGBKJB,1,10000,isolated FIX,None,0,10000,0.002,4949.267,5000.66,None,132.415568
 20260916164452630,OFRQEJJOHKRBQDMA,1,10000,isolated MTE2,contiguous,10000,0,6955.576,0.001,6988.6,94.220809,None
 20260916164457750,RNOMPEHHIFAHPNHB,1,10000,isolated MTE2,strided,10000,0,113828.095,0.001,113861.42,5.757454,None

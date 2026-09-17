@@ -26,6 +26,9 @@ RESULT_COLUMNS = [
     "FIX bandwidth (GB/s)",
 ]
 LEGACY_RESULT_COLUMNS = [column for column in RESULT_COLUMNS if column != "Cores"]
+LOWERCASE_CORES_RESULT_COLUMNS = [
+    "cores" if column == "Cores" else column for column in RESULT_COLUMNS
+]
 
 
 def parse_configuration(mode, arguments):
@@ -117,15 +120,25 @@ def main():
                 if reader.fieldnames == LEGACY_RESULT_COLUMNS:
                     for row in existing_rows:
                         row["Cores"] = "1"
+                    update_message = "added the Cores column"
+                elif reader.fieldnames == LOWERCASE_CORES_RESULT_COLUMNS:
+                    for row in existing_rows:
+                        row["Cores"] = row.pop("cores")
+                    update_message = "normalized the Cores column"
+                elif reader.fieldnames == RESULT_COLUMNS:
+                    update_message = None
+                else:
+                    raise ValueError(
+                        f"{args.output} has an unexpected header: "
+                        f"{reader.fieldnames!r}"
+                    )
+
+                if update_message:
                     with args.output.open("w", newline="", encoding="utf-8") as destination:
                         writer = csv.DictWriter(destination, fieldnames=RESULT_COLUMNS)
                         writer.writeheader()
                         writer.writerows(existing_rows)
-                    print(f"Updated {args.output} with the Cores column.")
-                elif reader.fieldnames != RESULT_COLUMNS:
-                    raise ValueError(
-                        f"{args.output} has an unexpected header"
-                    )
+                    print(f"Updated {args.output}: {update_message}.")
                 existing_ids = {
                     (row["Profile time"], row["Profile ID"]) for row in existing_rows
                 }
