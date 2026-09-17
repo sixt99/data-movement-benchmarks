@@ -99,10 +99,11 @@ The script currently:
 - appends the measurements to `results.csv`;
 - removes each profiler output directory after extracting its measurements.
 
-The reported bandwidth is based on the 64 KiB payload and uses decimal GB/s.
-Compare bandwidth or time per repetition when two runs use different repetition
-counts. In the overlap sweep, Fixpipe is covered by MTE2 activity, but most MTE2
-transfers run after Fixpipe has finished.
+The reported bandwidth is the per-core bandwidth based on the 64 KiB payload
+and uses decimal GB/s. It is the aggregate bandwidth divided by the number of
+cores. Compare bandwidth or time per repetition when two runs use different
+repetition counts. In the overlap sweep, Fixpipe is covered by MTE2 activity,
+but most MTE2 transfers run after Fixpipe has finished.
 
 ## Build and run with the simulator
 

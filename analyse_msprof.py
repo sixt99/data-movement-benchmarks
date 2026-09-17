@@ -87,12 +87,12 @@ def read_metrics(profile):
     )
 
 
-def bandwidth(duration, repetitions, cores):
+def bandwidth(duration, repetitions):
     if repetitions == 0:
         return MISSING_VALUE
     if duration <= 0:
         raise ValueError("pipeline duration must be positive")
-    return f"{PAYLOAD_BYTES * repetitions * cores / duration / 1000:.6f}"
+    return f"{PAYLOAD_BYTES * repetitions / duration / 1000:.6f}"
 
 
 def main():
@@ -158,8 +158,8 @@ def main():
                 mte2_duration,
                 fix_duration,
                 kernel_duration,
-                bandwidth(mte2_duration, data_in, args.cores),
-                bandwidth(fix_duration, data_out, args.cores),
+                bandwidth(mte2_duration, data_in),
+                bandwidth(fix_duration, data_out),
             ]
             args.output.parent.mkdir(parents=True, exist_ok=True)
             write_header = not args.output.exists() or args.output.stat().st_size == 0
