@@ -22,12 +22,16 @@ RESULT_COLUMNS = [
     "MTE2 duration (us)",
     "FIX duration (us)",
     "Kernel duration (us)",
-    "MTE2 bandwidth (GB/s)",
-    "FIX bandwidth (GB/s)",
+    "MTE2 bandwidth per core (GB/s)",
+    "FIX bandwidth per core (GB/s)",
 ]
-LEGACY_RESULT_COLUMNS = [column for column in RESULT_COLUMNS if column != "Cores"]
+OLD_RESULT_COLUMNS = [
+    column.replace(" bandwidth per core ", " bandwidth ")
+    for column in RESULT_COLUMNS
+]
+LEGACY_RESULT_COLUMNS = [column for column in OLD_RESULT_COLUMNS if column != "Cores"]
 LOWERCASE_CORES_RESULT_COLUMNS = [
-    "cores" if column == "Cores" else column for column in RESULT_COLUMNS
+    "cores" if column == "Cores" else column for column in OLD_RESULT_COLUMNS
 ]
 
 
@@ -120,11 +124,13 @@ def main():
                 if reader.fieldnames == LEGACY_RESULT_COLUMNS:
                     for row in existing_rows:
                         row["Cores"] = "1"
-                    update_message = "added the Cores column"
+                    update_message = "added Cores and renamed bandwidth columns"
                 elif reader.fieldnames == LOWERCASE_CORES_RESULT_COLUMNS:
                     for row in existing_rows:
                         row["Cores"] = row.pop("cores")
-                    update_message = "normalized the Cores column"
+                    update_message = "normalized Cores and renamed bandwidth columns"
+                elif reader.fieldnames == OLD_RESULT_COLUMNS:
+                    update_message = "renamed bandwidth columns"
                 elif reader.fieldnames == RESULT_COLUMNS:
                     update_message = None
                 else:
@@ -134,6 +140,13 @@ def main():
                     )
 
                 if update_message:
+                    for row in existing_rows:
+                        row["MTE2 bandwidth per core (GB/s)"] = row.pop(
+                            "MTE2 bandwidth (GB/s)"
+                        )
+                        row["FIX bandwidth per core (GB/s)"] = row.pop(
+                            "FIX bandwidth (GB/s)"
+                        )
                     with args.output.open("w", newline="", encoding="utf-8") as destination:
                         writer = csv.DictWriter(destination, fieldnames=RESULT_COLUMNS)
                         writer.writeheader()

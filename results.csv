@@ -1,1 +1,1 @@
-Profile time,Profile ID,Cores,Repetitions,Scenario,MTE2 type,Data-in reps,Data-out reps,MTE2 duration (us),FIX duration (us),Kernel duration (us),MTE2 bandwidth (GB/s),FIX bandwidth (GB/s)
+Profile time,Profile ID,Cores,Repetitions,Scenario,MTE2 type,Data-in reps,Data-out reps,MTE2 duration (us),FIX duration (us),Kernel duration (us),MTE2 bandwidth per core (GB/s),FIX bandwidth per core (GB/s)
