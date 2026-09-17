@@ -63,10 +63,16 @@ Each repetition reads from or writes to a different GM region. Memory use
 therefore grows with the repetition count. The local L1 and L0C buffers are
 reused.
 
-For 50,000 data-in repetitions and 10,000 data-out repetitions:
+The profiling sweep uses 3,000 repetitions for isolated transfers. For overlap
+cases, it uses 15,000 MTE2 repetitions and 3,000 Fixpipe repetitions. At the
+largest tested core count (20), the approximate allocations are:
 
-- Contiguous, ND2NZ, or fconv-b needs about 3.28 GB of input and 0.66 GB of output.
-- Strided needs about 6.55 GB of input and 0.66 GB of output.
+- isolated Fixpipe: 3.93 GB of output;
+- isolated contiguous, ND2NZ, or fconv-b MTE2: 3.93 GB of input;
+- isolated strided MTE2: 7.86 GB of input;
+- contiguous, ND2NZ, or fconv-b overlap: 19.66 GB of input and 3.93 GB of
+  output, or 23.59 GB total;
+- strided overlap: 39.31 GB of input and 3.93 GB of output, or 43.24 GB total.
 
 An allocation can fail if the device does not have enough free memory. Using a
 smaller repetition count reduces memory use.
@@ -84,26 +90,24 @@ cmake --build build-npu -j
 ## Run the profiling sweep
 
 ```bash
-./run_tests.sh --cores 20
+./run_tests.sh
 ```
-
-Omit `--cores 20` to run the sweep on one core.
 
 The script currently:
 
 - selects device 7;
-- uses the core count passed with `--cores`;
-- runs 10,000 repetitions for the isolated cases;
-- runs 50,000 MTE2 and 10,000 Fixpipe repetitions for the overlap cases;
+- tests every core count from 1 through 20;
+- runs 3,000 repetitions for the isolated cases;
+- runs 15,000 MTE2 and 3,000 Fixpipe repetitions for the overlap cases;
 - profiles contiguous, strided, ND2NZ, and fconv-b MTE2 transfers;
 - appends the measurements to `results.csv`;
 - removes each profiler output directory after extracting its measurements.
 
-The reported bandwidth is the per-core bandwidth based on the 64 KiB payload
-and uses decimal GB/s. It is the aggregate bandwidth divided by the number of
-cores. Compare bandwidth or time per repetition when two runs use different
-repetition counts. In the overlap sweep, Fixpipe is covered by MTE2 activity,
-but most MTE2 transfers run after Fixpipe has finished.
+The reported bandwidth is per-core bandwidth in decimal GB/s, calculated as
+`64 KiB * repetitions / pipeline duration`. Compare bandwidth or time per
+repetition when two runs use different repetition counts. In the overlap
+sweep, Fixpipe is covered by MTE2 activity, but most MTE2 transfers run after
+Fixpipe has finished.
 
 ## Build and run with the simulator
 
