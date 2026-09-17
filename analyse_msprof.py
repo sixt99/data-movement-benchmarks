@@ -25,16 +25,6 @@ RESULT_COLUMNS = [
     "MTE2 bandwidth per core (GB/s)",
     "FIX bandwidth per core (GB/s)",
 ]
-OLD_RESULT_COLUMNS = [
-    column.replace(" bandwidth per core ", " bandwidth ")
-    for column in RESULT_COLUMNS
-]
-LEGACY_RESULT_COLUMNS = [column for column in OLD_RESULT_COLUMNS if column != "Cores"]
-LOWERCASE_CORES_RESULT_COLUMNS = [
-    "cores" if column == "Cores" else column for column in OLD_RESULT_COLUMNS
-]
-
-
 def parse_configuration(mode, arguments):
     mte2_type = "contiguous"
     if arguments and arguments[0] in MTE2_KINDS:
@@ -121,37 +111,11 @@ def main():
             with args.output.open(newline="", encoding="utf-8") as source:
                 reader = csv.DictReader(source)
                 existing_rows = list(reader)
-                if reader.fieldnames == LEGACY_RESULT_COLUMNS:
-                    for row in existing_rows:
-                        row["Cores"] = "1"
-                    update_message = "added Cores and renamed bandwidth columns"
-                elif reader.fieldnames == LOWERCASE_CORES_RESULT_COLUMNS:
-                    for row in existing_rows:
-                        row["Cores"] = row.pop("cores")
-                    update_message = "normalized Cores and renamed bandwidth columns"
-                elif reader.fieldnames == OLD_RESULT_COLUMNS:
-                    update_message = "renamed bandwidth columns"
-                elif reader.fieldnames == RESULT_COLUMNS:
-                    update_message = None
-                else:
+                if reader.fieldnames != RESULT_COLUMNS:
                     raise ValueError(
                         f"{args.output} has an unexpected header: "
                         f"{reader.fieldnames!r}"
                     )
-
-                if update_message:
-                    for row in existing_rows:
-                        row["MTE2 bandwidth per core (GB/s)"] = row.pop(
-                            "MTE2 bandwidth (GB/s)"
-                        )
-                        row["FIX bandwidth per core (GB/s)"] = row.pop(
-                            "FIX bandwidth (GB/s)"
-                        )
-                    with args.output.open("w", newline="", encoding="utf-8") as destination:
-                        writer = csv.DictWriter(destination, fieldnames=RESULT_COLUMNS)
-                        writer.writeheader()
-                        writer.writerows(existing_rows)
-                    print(f"Updated {args.output}: {update_message}.")
                 existing_ids = {
                     (row["Profile time"], row["Profile ID"]) for row in existing_rows
                 }
